@@ -1,0 +1,1 @@
+cp_editor='.:resources:targets:resources.zip:modelsphere.jar:lib/*:lib/jakarta-regexp-1.5/*:lib/jazzy-core/*:lib/jgrapht-all/*:lib/jython-2.2.1/*:lib/velocity-1.6.1/*:lib/velocity-1.6.1/lib/*:plugins/bin/repository_functions.jar'

@@ -1,0 +1,8 @@
+.DS_Store
+build/
+dist/
+.runtime/
+*.log
+*.sms
+*.bak
+hs_err_pid*
