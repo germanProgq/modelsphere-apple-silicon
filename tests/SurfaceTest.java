@@ -84,10 +84,58 @@ public final class SurfaceTest {
         }
     }
 
+    private static void previewWindow() {
+        Rectangle page = new Rectangle(0, 0, 72000, 50000);
+        Rectangle visible = new Rectangle(48000, 32000, 1140, 800);
+        Rectangle region = GestureLayer.captureBounds(page, visible);
+        require(page.contains(region) && region.contains(visible), "Preview clips visible graphics");
+        require(region.width <= visible.width * 2 && region.height <= visible.height * 2,
+                "Zoomed page triggered a full-page capture");
+        require(region.contains(new Rectangle(47994, 31995, 1140, 800)), "No room for small pans");
+        require(GestureLayer.covers(region, new Rectangle(57600, 38400, 1140, 800), 1.2),
+                "A zoom inside a cached region forced another capture");
+        require(!GestureLayer.covers(region, new Rectangle(57700, 40500, 1140, 800), 1.2),
+                "A zoom outside a cached region left a blank strip");
+        require(!GestureLayer.covers(region, new Rectangle(47000, 32000, 1140, 800), 1),
+                "A pan exposed stale preview pixels");
+        Rectangle edge = new Rectangle(70860, 49200, 1140, 800);
+        Rectangle atEdge = GestureLayer.captureBounds(page, edge);
+        require(page.contains(atEdge) && atEdge.contains(edge), "Preview exceeded page bounds");
+        require(GestureLayer.captureBounds(visible, visible).equals(visible), "Small page was clipped");
+    }
+
+    private static void projectedPixels(int scale) {
+        BufferedImage canvas = new BufferedImage(60 * scale, 48 * scale, BufferedImage.TYPE_INT_RGB);
+        BufferedImage cache = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB_PRE);
+        Rectangle source = new Rectangle(80, 120, 32, 24);
+        Graphics2D pixels = cache.createGraphics();
+        Graphics2D target = canvas.createGraphics();
+        try {
+            pixels.setColor(Color.RED);
+            pixels.fillRect(0, 0, 128, 128);
+            pixels.setColor(Color.BLUE);
+            pixels.fillRect(0, 0, source.width * scale, source.height * scale);
+            target.scale(scale, scale);
+            target.translate(-92, -144);
+            target.setClip(92, 144, 60, 48);
+            AffineTransform original = target.getTransform();
+            GestureLayer.project(target, cache, source, scale, 1.25);
+            require(target.getTransform().equals(original), "Projection changed the tool coordinates");
+            checkPixels(canvas, new Rectangle(8 * scale, 6 * scale, 40 * scale, 30 * scale),
+                    Color.BLUE, Color.BLACK);
+        } finally {
+            pixels.dispose();
+            target.dispose();
+        }
+    }
+
     public static void main(String[] args) {
         partialRepaint(1);
         partialRepaint(2);
         nestedPaint();
-        System.out.println("PASS 1x and 2x dirty rectangles, clean surface reuse, nested painting");
+        previewWindow();
+        projectedPixels(1);
+        projectedPixels(2);
+        System.out.println("PASS 1x and 2x dirty rectangles, surface reuse, nested paints and clipped zoom previews");
     }
 }

@@ -14,17 +14,17 @@ final class GestureLayer {
     private static final class Snapshot {
         final WeakReference<DiagramView> owner;
         final WeakReference<BufferedImage> pixels;
-        final int width;
-        final int height;
+        final Rectangle bounds;
+        final int density;
         final int mode;
         final int flags;
         final float scale;
 
-        Snapshot(DiagramView view, BufferedImage image, int w, int h, int mode, int flags) {
+        Snapshot(DiagramView view, BufferedImage image, Rectangle bounds, int density, int mode, int flags) {
             owner = new WeakReference<>(view);
             pixels = new WeakReference<>(image);
-            width = w;
-            height = h;
+            this.bounds = bounds;
+            this.density = density;
             this.mode = mode;
             this.flags = flags;
             scale = view.getZoomFactor();
@@ -35,10 +35,9 @@ final class GestureLayer {
 
     static void remember(DiagramView view, Graphics2D g, BufferedImage image, int mode, int flags) {
         Rectangle clip = g.getClipBounds();
-        Dimension size = view.getPreferredSize();
-        if (clip.x != 0 || clip.y != 0 || clip.width < size.width || clip.height < size.height) return;
-        int density = (int)FrameBuffer.pixelScale(g);
-        LAST.set(new Snapshot(view,image,size.width*density,size.height*density,mode,flags));
+        Rectangle visible = view.getVisibleRect();
+        if (visible.isEmpty() || !clip.contains(visible)) return;
+        LAST.set(new Snapshot(view, image, clip, (int)FrameBuffer.pixelScale(g), mode, flags));
     }
 
     private void borrow() {
@@ -48,15 +47,15 @@ final class GestureLayer {
         BufferedImage page = FrameBuffer.claim(prior.pixels.get());
         if (page == null) return;
         image = page;
-        sourceWidth = prior.width;
-        sourceHeight = prior.height;
+        source = prior.bounds;
+        density = prior.density;
         mode = prior.mode;
         flags = prior.flags;
         reference = prior.scale;
     }
 
-    private int sourceWidth;
-    private int sourceHeight;
+    private Rectangle source;
+    private double density;
     private final Timer finish;
     private BufferedImage image;
     private int mode;
@@ -107,48 +106,80 @@ final class GestureLayer {
         RetinaCanvas.paint(diagram,screen,view,mode,flags,left,right,top,bottom);
     }
 
+    static Rectangle captureBounds(Rectangle page, Rectangle visible) {
+        int padX = visible.width / 4;
+        int padY = visible.height / 4;
+        Rectangle padded = new Rectangle(visible.x - padX, visible.y - padY,
+                visible.width + padX * 2, visible.height + padY * 2);
+        return page.intersection(padded);
+    }
+
+    static boolean covers(Rectangle region, Rectangle clip, double ratio) {
+        return region.x * ratio <= clip.x && region.y * ratio <= clip.y
+                && region.getMaxX() * ratio >= clip.getMaxX()
+                && region.getMaxY() * ratio >= clip.getMaxY();
+    }
+
     private boolean draw(Diagram diagram, Graphics2D target, int drawingMode, int renderFlags) {
         Rectangle page = diagram.getDrawingArea();
+        if (page == null || page.isEmpty()) return false;
         float zoom = view.getZoomFactor();
-        if (page == null || page.isEmpty() || page.width > 16000 || page.height > 16000) return false;
+        Rectangle clip = target.getClipBounds();
+        double ratio = image == null ? 1 : zoom / (double)reference;
         if (image == null || drawingMode != mode || renderFlags != flags
-                || zoom > reference * 1.65 || zoom < reference * .5) {
+                || ratio > 1.65 || ratio < .5 || !covers(source, clip, ratio)) {
             if (image != null) image.flush();
             mode = drawingMode;
             flags = renderFlags;
             reference = zoom;
-            image = capture(diagram,target,page,zoom);
+            ratio = 1;
+            Rectangle visible = view.getVisibleRect();
+            Rectangle scaled = new Rectangle(0, 0, (int)Math.ceil(page.width * (double)zoom),
+                    (int)Math.ceil(page.height * (double)zoom));
+            source = captureBounds(scaled, visible.contains(clip) ? visible : clip);
+            image = capture(diagram, target, zoom);
             if (image == null) return false;
-            sourceWidth = image.getWidth();
-            sourceHeight = image.getHeight();
         }
-        Graphics2D g = (Graphics2D)target.create();
-        try {
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.drawImage(image,0,0,Math.round(page.width*zoom),Math.round(page.height*zoom),
-                        0,0,sourceWidth,sourceHeight,null);
-        } finally {
-            g.dispose();
-        }
+        project(target, image, source, density, ratio);
         return true;
     }
 
-    private BufferedImage capture(Diagram diagram, Graphics2D target, Rectangle page, float zoom) {
-        double density = Math.min(FrameBuffer.pixelScale(target),
-                Math.sqrt(PIXEL_LIMIT / ((double)page.width * page.height)) / zoom);
-        if (density < .85 || zoom * Math.min(page.width,page.height) < 1) return null;
-        int width = (int)Math.ceil(page.width * zoom * density);
-        int height = (int)Math.ceil(page.height * zoom * density);
-        BufferedImage layer = new BufferedImage(width,height,BufferedImage.TYPE_INT_ARGB_PRE);
+    static void project(Graphics2D target, BufferedImage image, Rectangle source, double density, double ratio) {
+        Graphics2D g = (Graphics2D)target.create();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.scale(ratio, ratio);
+            g.translate(source.x, source.y);
+            g.clipRect(0, 0, source.width, source.height);
+            g.scale(1 / density, 1 / density);
+            int width = (int)Math.ceil(source.width * density);
+            int height = (int)Math.ceil(source.height * density);
+            g.drawImage(image, 0, 0, width, height, 0, 0, width, height, null);
+        } finally {
+            g.dispose();
+        }
+    }
+
+    private BufferedImage capture(Diagram diagram, Graphics2D target, float zoom) {
+        if (source.isEmpty()) return null;
+        density = Math.min(FrameBuffer.pixelScale(target),
+                Math.sqrt(PIXEL_LIMIT / (source.getWidth() * source.height)));
+        if (density < .85) return null;
+        int width = (int)Math.ceil(source.width * density);
+        int height = (int)Math.ceil(source.height * density);
+        BufferedImage layer = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D g = layer.createGraphics();
         try {
             g.setRenderingHints(target.getRenderingHints());
             g.setFont(target.getFont());
             g.setStroke(target.getStroke());
             g.setPaint(target.getPaint());
-            g.scale(density,density);
-            g.setClip(0,0,(int)Math.ceil(page.width*zoom),(int)Math.ceil(page.height*zoom));
-            RetinaCanvas.paint(diagram,g,view,mode,flags,0,page.width,0,page.height);
+            g.scale(density, density);
+            g.translate(-source.x, -source.y);
+            g.setClip(source);
+            RetinaCanvas.paint(diagram, g, view, mode, flags, (int)(source.x / zoom),
+                    (int)Math.ceil(source.getMaxX() / zoom), (int)(source.y / zoom),
+                    (int)Math.ceil(source.getMaxY() / zoom));
         } finally {
             g.dispose();
         }

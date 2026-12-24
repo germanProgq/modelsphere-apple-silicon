@@ -25,13 +25,23 @@ final class RetinaCanvas {
                 && ((ApplicationDiagram) diagram).getDiagramGO() instanceof DbBEDiagram;
     }
 
-    private static void draw(Diagram diagram, Graphics2D g, DiagramView view, boolean process,
-                             int mode, int flags, int left, int right, int top, int bottom) {
+    static DiagramView configureSelection(Graphics2D g, DiagramView view) {
+        return configureScale(g,view,isProcessView(view.getModel(),view));
+    }
+
+    private static DiagramView configureScale(Graphics2D g, DiagramView view, boolean process) {
         configure(g);
         float zoom = view.getZoomFactor();
-        if (process && zoom >= MIN_VECTOR_ZOOM && zoom <= MAX_VECTOR_ZOOM) {
-            g.setRenderingHint(KEY_FRACTIONALMETRICS, VALUE_FRACTIONALMETRICS_ON);
-            g.scale(zoom, zoom);
+        if (!process || zoom < MIN_VECTOR_ZOOM || zoom > MAX_VECTOR_ZOOM) return view;
+        g.setRenderingHint(KEY_FRACTIONALMETRICS, VALUE_FRACTIONALMETRICS_ON);
+        g.scale(zoom,zoom);
+        return null;
+    }
+
+    private static void draw(Diagram diagram, Graphics2D g, DiagramView view, boolean process,
+                             int mode, int flags, int left, int right, int top, int bottom) {
+        if (configureScale(g,view,process) == null) {
+            float zoom = view.getZoomFactor();
             int extra = Math.max(0, (int) Math.ceil(CLIP_PADDING / zoom) - CLIP_PADDING);
             diagram.paint(g, null, mode, flags, left - extra, right + extra, top - extra, bottom + extra);
         } else {

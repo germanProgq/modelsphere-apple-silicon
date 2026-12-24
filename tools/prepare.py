@@ -3,6 +3,7 @@ from pathlib import Path
 from zipfile import ZipFile
 import shutil
 import sys
+import drag
 
 base = Path("upstream")
 archive = base / "Open_ModelSphere_3_2_971.zip"
@@ -24,15 +25,44 @@ def adapt(name, changes):
     source = base / "workspace" / ("org.modelsphere." + module) / "src/org/modelsphere" / name
     result = source.read_text(encoding="latin-1")
     for old, new in changes:
+        if isinstance(old, tuple):
+            start, stop = old
+            if result.count(start) != 1 or result.count(stop) != 1:
+                raise ValueError(f"Ambiguous source boundaries in {name} at {start}")
+            old = result[result.index(start):result.index(stop, result.index(start))]
         if result.count(old) != 1:
             raise ValueError(f"Source mismatch in {name} at {old}")
         result = result.replace(old, new)
     (sources / source.name).write_text(result, encoding="UTF-8")
 
 
+drag.install(adapt)
 adapt("jack/graphic/DiagramView.java", [
+    ("private int xPressed, yPressed;", "private int xPressed, yPressed, screenXPressed, screenYPressed;"),
+    ("public final void mousePressed(MouseEvent e) {", """public final void mousePressed(MouseEvent e) {
+        screenXPressed = e.getXOnScreen();
+        screenYPressed = e.getYOnScreen();
+        MacViewport.beforePress(this,e);
+        GestureLayer.invalidate(this);"""),
+    ("public final void mouseReleased(MouseEvent e) {", """public final void mouseReleased(MouseEvent e) {
+        if (!inDrag && SwingUtilities.isLeftMouseButton(e) && currentTool == toolPressed
+                && currentTool instanceof org.modelsphere.jack.graphic.tool.SelectTool
+                && (Math.abs(e.getXOnScreen()-screenXPressed) >= DRAG_TRESHOLD
+                    || Math.abs(e.getYOnScreen()-screenYPressed) >= DRAG_TRESHOLD))
+            mouseDragged(e);
+        MacViewport.afterRelease(this,e);
+        MouseEvent release = unzoom(e);"""),
+    ("currentTool.mouseReleased(unzoom(e));", "currentTool.mouseReleased(release);"),
+    ("return new MouseEvent(this, e.getID(), e.getWhen(), e.getModifiers(),",
+     """if (inDrag && currentTool instanceof org.modelsphere.jack.graphic.tool.SelectTool
+                && (e.getID() == MouseEvent.MOUSE_RELEASED || e.getID() == MouseEvent.MOUSE_DRAGGED))
+            return DragPreview.pointer(this,e,xPressed,yPressed);
+        return new MouseEvent(this, e.getID(), e.getWhen(), e.getModifiers(),"""),
     ("addMouseWheelListener(listener);", "MacViewport.install(this, listener);"),
     ("model.paint(g, this, drawingMode, 0,", "GestureLayer.paint(model, g, this, drawingMode, 0,"),
+    ("public final void setZoomFactor(float newZoomFactor) {",
+     "public final void setZoomFactor(float newZoomFactor) { if (MacViewport.locked(this)) return;"),
+    ("if (enlarge) {", "if (enlarge && !MacViewport.changing(this)) {"),
     ("zoomFactor = newZoomFactor;", "zoomFactor = newZoomFactor; MacViewport.changed(this);"),
     ("model.removeDiagramListener(this);", "MacViewport.dispose(this); model.removeDiagramListener(this);"),
     ("public final void areaDamaged(Rectangle rect) {", "public final void areaDamaged(Rectangle rect) { GestureLayer.invalidate(this);"),
@@ -70,15 +100,19 @@ for name in ("jack/srtool/ApplicationContext.java", "jack/plugins/PluginsConfigu
         ('System.getProperty("user.home")', 'System.getProperty("modelsphere.profile", System.getProperty("user.home"))')
     ])
 
-local = Path("/Applications/Open ModelSphere.app/Contents/Resources/ModelSphere")
+local = [app / "Contents/Resources/ModelSphere" for app in (
+    Path("/Applications/Open ModelSphere.app"), Path("/Applications/ModelSphere.app"), Path("dist/ModelSphere.app")
+)]
 components = {
     "plugins/org.modelsphere.plugins.ansi_forward.jar": "c612b2be605e997db563a0d6f6b64e3d3348fe5bc480ef877326780f5593756e",
     "drivers/mysql-connector-java-5.1.40-bin.jar": "83232082a005492a0f01678d08d5426afae716af2d47e799e06444e1a9db6350",
 }
 for name, fingerprint in components.items():
-    path = local / name
-    if path.is_file() and sha256(path.read_bytes()).hexdigest() == fingerprint:
-        shutil.copyfile(path, engine / name)
-        print(f"Included local component {name}")
+    for directory in local:
+        path = directory / name
+        if path.is_file() and sha256(path.read_bytes()).hexdigest() == fingerprint:
+            shutil.copyfile(path, engine / name)
+            print(f"Included local component {name}")
+            break
     else:
         print(f"Skipped optional component {name} (no matching local copy)", file=sys.stderr)

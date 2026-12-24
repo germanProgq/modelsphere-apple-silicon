@@ -30,6 +30,8 @@ run_test() {
 run_test -Djava.awt.headless=true ViewportTest
 run_test -Djava.awt.headless=true ScreenTest
 run_test -Djava.awt.headless=true org.modelsphere.jack.graphic.SurfaceTest
+run_test -Djava.awt.headless=true org.modelsphere.jack.graphic.DragTest
+run_test org.modelsphere.jack.graphic.ZoomMotionTest
 if [[ -f "$profile/test.sms" ]]; then
     run_test CanvasBench "$profile/test.sms" "$out/diagram.png"
     printf 'Premain-Class: MacSmoke\n' > "$out/test.mf"

@@ -37,7 +37,7 @@ import org.modelsphere.jack.srtool.graphic.DiagramInternalFrame;
 public final class MacSmoke {
     private static final int POLL_MS = 40;
     private static final int SETTLE_MS = 350;
-    private static final int TIMEOUT_SECONDS = 45;
+    private static final int TIMEOUT_SECONDS = 90;
     private static final LinkOption NO_LINKS = LinkOption.NOFOLLOW_LINKS;
     private static final Path PROFILE = Paths.get(System.getProperty("user.home"));
     private static final long START = System.nanoTime();
@@ -187,6 +187,8 @@ public final class MacSmoke {
         await("Command-0", () -> {
             if (!fitted(view)) return false;
             report("Command-0", start, view);
+            phase = "drag";
+            DragSmoke.run(view,project.getDb());
             saveAndClose(frame, project, fixture);
             return true;
         });
