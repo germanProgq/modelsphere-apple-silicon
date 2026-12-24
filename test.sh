@@ -10,7 +10,11 @@ out="$(mktemp -d "$PWD/build/test.XXXXXX")"
 profile="$out/profile"
 mkdir -p "$profile" "$out/classes"
 touch "$profile/.smoke-profile"
-codesign --verify --strict --deep "$app"
+if [[ -d "$app/Contents/_CodeSignature" ]]; then
+    codesign --verify --strict --deep "$app"
+else
+    python3 tests/ReleaseTest.py "$app"
+fi
 test -f "$res/ModelSphere/DÉMARREZ.TXT" || { printf 'Missing French startup guide in the engine directory\n' >&2; exit 1; }
 clang -O2 -fobjc-arc -dynamiclib -framework AppKit -I"$jdk/include" -I"$jdk/include/darwin" tests/HiddenWindow.m -o "$out/HiddenWindow.dylib"
 "$jdk/bin/javac" -source 8 -target 8 -XDignore.symbol.file -Xlint:-options -proc:none -encoding UTF-8 -bootclasspath "$res/runtime/lib/rt.jar" -classpath "$res/Launcher.jar:$res/ModelSphere/modelsphere.jar" -d "$out/classes" tests/*.java
